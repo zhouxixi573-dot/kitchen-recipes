@@ -1,0 +1,13 @@
+{
+  "name": "Kitchen Recipes - XiaoWo",
+  "short_name": "XiaoWo",
+  "description": "Couples kitchen recipe manager",
+  "start_url": ".",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f8f6f2",
+  "theme_color": "#5b8c5a",
+  "icons": [
+    {"src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='80' font-size='80'>🍳</text></svg>", "sizes": "any", "type": "image/svg+xml"}
+  ]
+}

@@ -1,642 +1,89 @@
-
-// ===================== IndexedDB Layer =====================
-const DB_NAME = 'KitchenDB', DB_VER = 1;
-let db = null;
-
-function openDB() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VER);
-    req.onupgradeneeded = (e) => {
-      const d = e.target.result;
-      if (!d.objectStoreNames.contains('recipes')) d.createObjectStore('recipes', {keyPath:'id'});
-      if (!d.objectStoreNames.contains('meals')) d.createObjectStore('meals', {keyPath:'id'});
-      if (!d.objectStoreNames.contains('shopping')) d.createObjectStore('shopping', {keyPath:'id'});
-      if (!d.objectStoreNames.contains('fridge')) d.createObjectStore('fridge', {keyPath:'id'});
-    };
-    req.onsuccess = (e) => { db = e.target.result; resolve(db); };
-    req.onerror = () => reject(req.error);
-  });
-}
-
-function dbPut(store, obj) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(store, 'readwrite');
-    tx.objectStore(store).put(obj);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-function dbGetAll(store) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(store, 'readonly');
-    const req = tx.objectStore(store).getAll();
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-function dbDelete(store, id) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(store, 'readwrite');
-    tx.objectStore(store).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
-
-// ===================== Settings (localStorage) =====================
-function loadSettings() {
-  try { return JSON.parse(localStorage.getItem('kitchen_settings')) || {}; } catch(e) { return {}; }
-}
-function saveSettings(s) { localStorage.setItem('kitchen_settings', JSON.stringify(s)); }
-
-function applySettings() {
-  const s = loadSettings();
-  document.documentElement.setAttribute('data-theme', s.theme || 'light');
-  document.documentElement.setAttribute('data-font', s.fontSize || 'm');
-  document.querySelectorAll('.theme-dot').forEach((d,i) => d.classList.toggle('sel', (i===0?'light':'dark')===(s.theme||'light')));
-  ['s','m','l'].forEach(f => {
-    const el = document.getElementById('font-'+f);
-    if (el) el.classList.toggle('btn-pri', (s.fontSize||'m')===f);
-    if (el) el.classList.toggle('btn-outline', (s.fontSize||'m')!==f);
-  });
-}
-
-function setTheme(t, el) {
-  const s = loadSettings(); s.theme = t; saveSettings(s);
-  applySettings();
-}
-function setFont(f) {
-  const s = loadSettings(); s.fontSize = f; saveSettings(s);
-  applySettings();
-}
-
-// ===================== App Navigation =====================
-let currentTab = 'cal';
-function switchTab(tab) {
-  currentTab = tab;
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.tab-item').forEach(t => t.classList.remove('act'));
-  document.getElementById('page-'+tab).classList.add('active');
-  document.querySelector('[data-tab="'+tab+'"]').classList.add('act');
-  if (tab === 'cal') renderCalendar();
-  if (tab === 'rec') renderRecipeList();
-  if (tab === 'shop') renderShoppingList();
-  if (tab === 'tools') renderFridge();
-}
-
-document.querySelectorAll('.tab-item').forEach(el => {
-  el.addEventListener('click', () => switchTab(el.dataset.tab));
-});
-
-// ===================== Calendar Module =====================
-let calYear, calMonth;
-function initCal() {
-  const now = new Date();
-  calYear = now.getFullYear();
-  calMonth = now.getMonth() + 1;
-}
-
-function calPrevMonth() { calMonth--; if(calMonth<1){calMonth=12;calYear--;} renderCalendar(); }
-function calNextMonth() { calMonth++; if(calMonth>12){calMonth=1;calYear++;} renderCalendar(); }
-
-function renderCalendar() {
-  const daysInMonth = new Date(calYear, calMonth, 0).getDate();
-  const firstDay = new Date(calYear, calMonth-1, 1).getDay(); // 0=Sun
-  const today = new Date();
-  document.getElementById('cal-month-label').textContent = calYear+'年'+calMonth+'月';
-
-  let html = '';
-  ['日','一','二','三','四','五','六'].forEach(d => html += '<div class="cal-day-name">'+d+'</div>');
-
-  // Days from previous month
-  const prevDays = firstDay;
-  const prevMonthDays = new Date(calYear, calMonth-1, 0).getDate();
-  for (let i = prevDays-1; i >= 0; i--) {
-    html += '<div class="cal-day other">'+(prevMonthDays-i)+'</div>';
-  }
-
-  // Current month days
-  for (let d = 1; d <= daysInMonth; d++) {
-    let cls = 'cal-day';
-    if (today.getFullYear()===calYear && today.getMonth()+1===calMonth && today.getDate()===d) cls += ' today';
-    html += '<div class="'+cls+'" data-day="'+d+'" onclick="openDayModal('+d+')">'+d+'<div class="dots" id="dots-'+d+'"></div></div>';
-  }
-
-  // Fill remaining cells
-  const totalCells = prevDays + daysInMonth;
-  const remaining = totalCells % 7 === 0 ? 0 : 7 - (totalCells % 7);
-  for (let i = 1; i <= remaining; i++) { html += '<div class="cal-day other">'+i+'</div>'; }
-
-  document.getElementById('cal-grid').innerHTML = html;
-  loadMealDots();
-}
-
-async function loadMealDots() {
-  const meals = await dbGetAll('meals');
-  const mealMap = {};
-  meals.forEach(m => {
-    const [y, mon, d] = (m.date||'').split('-').map(Number);
-    if (y===calYear && mon===calMonth) {
-      if (!mealMap[d]) mealMap[d] = {bf:0,lu:0,di:0};
-      if (m.type==='breakfast') mealMap[d].bf++;
-      if (m.type==='lunch') mealMap[d].lu++;
-      if (m.type==='dinner') mealMap[d].di++;
-    }
-  });
-  Object.keys(mealMap).forEach(d => {
-    const el = document.getElementById('dots-'+d);
-    if (el && mealMap[d]) {
-      let dots = '';
-      if (mealMap[d].bf) dots += '<span class="dot bf"></span>';
-      if (mealMap[d].lu) dots += '<span class="dot lu"></span>';
-      if (mealMap[d].di) dots += '<span class="dot di"></span>';
-      el.innerHTML = dots;
-    }
-  });
-}
-
-function openDayModal(day) {
-  const dateStr = calYear+'-'+String(calMonth).padStart(2,'0')+'-'+String(day).padStart(2,'0');
-  loadDayMeals(dateStr);
-}
-
-async function loadDayMeals(dateStr) {
-  const meals = await dbGetAll('meals');
-  const dayMeals = meals.filter(m => m.date === dateStr);
-  const recipes = await dbGetAll('recipes');
-  const recipeMap = {};
-  recipes.forEach(r => recipeMap[r.id] = r.name);
-
-  let html = '';
-  ['breakfast','lunch','dinner'].forEach(type => {
-    const typeName = {breakfast:'🌅 早餐', lunch:'☀️ 午餐', dinner:'🌙 晚餐'}[type];
-    const typeMeals = dayMeals.filter(m => m.type === type);
-    html += '<div style="margin-bottom:14px"><strong>'+typeName+'</strong>';
-    html += '<div style="margin:6px 0">';
-    typeMeals.forEach(m => {
-      html += '<span class="tag" style="cursor:pointer" onclick="removeMeal(\''+m.id+'\',\''+dateStr+'\')">'+escapeHtml(recipeMap[m.recipeId]||'未知')+' ✕</span> ';
-    });
-    html += '</div>';
-    html += '<button class="btn btn-outline btn-sm" onclick="showRecipePicker(\''+dateStr+'\',\''+type+'\')">+ 添加菜品</button>';
-    html += '</div>';
-  });
-
-  showModal('📅 '+dateStr, html);
-}
-
-function showRecipePicker(dateStr, type) {
-  dbGetAll('recipes').then(recipes => {
-    if (!recipes.length) { alert('请先添加菜谱'); return; }
-    let html = '<div style="max-height:50vh;overflow-y:auto">';
-    recipes.forEach(r => {
-      html += '<div class="card recipe-card" onclick="addMeal(\''+dateStr+'\',\''+type+'\',\''+r.id+'\')" style="padding:12px">';
-      html += '<div class="name">'+escapeHtml(r.name)+'</div>';
-      html += '<div class="meta">[time] '+ (r.cookTime||'?') +'分 · '+ (r.category||'其他') +'</div>';
-      html += '</div>';
-    });
-    html += '</div>';
-    showModal('选择菜品', html);
-  });
-}
-
-async function addMeal(dateStr, type, recipeId) {
-  const recipes = await dbGetAll('recipes');
-  const r = recipes.find(r => r.id === recipeId);
-  await dbPut('meals', {id:uid(), date:dateStr, type, recipeId, recipeName: r?r.name:''});
-  closeModal();
-  openDayModal(parseInt(dateStr.split('-')[2]));
-  renderCalendar();
-}
-
-async function removeMeal(mealId, dateStr) {
-  await dbDelete('meals', mealId);
-  closeModal();
-  openDayModal(parseInt(dateStr.split('-')[2]));
-  renderCalendar();
-}
-
-// ===================== Recipe Module =====================
-let recFilterCat = null;
-
-async function renderRecipeList() {
-  const recipes = await dbGetAll('recipes');
-  const search = (document.getElementById('rec-search')?.value || '').toLowerCase();
-  let filtered = recipes;
-  if (search) filtered = filtered.filter(r => r.name.toLowerCase().includes(search) || (r.ingredients||[]).some(i=>i.name.toLowerCase().includes(search)));
-  if (recFilterCat) filtered = filtered.filter(r => r.category === recFilterCat);
-
-  // Categories
-  const cats = [...new Set(recipes.map(r => r.category || '其他'))];
-  let catHtml = '<span class="tag '+(recFilterCat===null?'act':'')+'" onclick="recFilterCat=null;renderRecipeList()">全部('+recipes.length+')</span>';
-  cats.forEach(c => {
-    catHtml += '<span class="tag '+(recFilterCat===c?'act':'')+'" onclick="recFilterCat=\''+escapeHtml(c)+'\';renderRecipeList()">'+escapeHtml(c)+'</span>';
-  });
-  document.getElementById('rec-cats').innerHTML = catHtml;
-
-  // Recipe cards
-  if (!filtered.length) {
-    document.getElementById('rec-list').innerHTML = '<div style="text-align:center;padding:40px;color:var(--sub)">暂无菜谱<br><button class="btn btn-pri btn-sm" style="margin-top:12px" onclick="openRecipeForm()">+ 添加第一道菜</button></div>';
-    return;
-  }
-  let html = '';
-  filtered.forEach(r => {
-    html += '<div class="card recipe-card" onclick="openRecipeDetail(\''+r.id+'\')">';
-    html += '<div class="name">'+escapeHtml(r.name)+' <span style="color:#f0c040">'+'*'.repeat(r.rating||0)+'</span></div>';
-    html += "<div class=meta>" + "<span>T " + (r.cookTime || "?") + "min</span> " + "<span>P " + (r.servings || "?") + "ppl</span> " + "<span>C " + escapeHtml(r.category || "other") + "</span>" + "</div>";
-    if (r.tags) html += '<div style="margin-top:4px">'+r.tags.split(/[,，]/).map(t=>'<span class="tag">'+escapeHtml(t.trim())+'</span>').join('')+'</div>';
-    html += '</div>';
-  });
-  document.getElementById('rec-list').innerHTML = html;
-}
-
-function openRecipeForm(editId) {
-  dbGetAll('recipes').then(async recipes => {
-    const r = editId ? recipes.find(r=>r.id===editId) : null;
-    let html = '<div style="margin-bottom:12px"><label>菜名</label><input class="input" id="rf-name" value="'+escapeHtml(r?r.name:'')+'"></div>';
-    html += '<div style="display:flex;gap:8px"><div style="flex:1"><label>分类</label><input class="input" id="rf-cat" value="'+escapeHtml(r?r.category:'')+'" placeholder="如：荤菜/素菜/汤"></div><div style="flex:1"><label>烹饪时长(分)</label><input class="input" type="number" id="rf-time" value="'+(r?r.cookTime:'')+'"></div></div>';
-    html += '<div style="display:flex;gap:8px;margin-top:8px"><div style="flex:1"><label>份量(人)</label><input class="input" type="number" id="rf-serv" value="'+(r?r.servings:'2')+'"></div><div style="flex:1"><label>评分</label><select class="select" id="rf-rating"><option value="0">未评分</option>'+[1,2,3,4,5].map(v=>'<option value="'+v+'"'+(r&&r.rating===v?' selected':'')+'>'+'*'.repeat(v)+'</option>').join('')+'</select></div></div>';
-    html += '<div style="margin-top:8px"><label>口味标签（逗号分隔）</label><input class="input" id="rf-tags" value="'+escapeHtml(r?r.tags||'':'')+'" placeholder="如：麻辣,快手,下饭"></div>';
-
-    // Ingredients
-    html += '<div style="margin-top:14px"><label>🥬 食材清单</label><div id="rf-ings">';
-    const ings = r ? r.ingredients : [{name:'',amount:'',unit:'克'}];
-    ings.forEach((ing,i) => {
-      html += '<div class="ing-row"><input class="input" placeholder="食材名" value="'+escapeHtml(ing.name||'')+'" data-ing="name"><input class="input" placeholder="用量" value="'+escapeHtml(ing.amount||'')+'" data-ing="amount" style="max-width:70px"><select class="select" data-ing="unit" style="max-width:75px">'+['克','斤','个','勺','汤匙','毫升','杯','适量','片','根'].map(u=>'<option'+(ing.unit===u?' selected':'')+'>'+u+'</option>').join('')+'</select>';
-      if (i>0) html += '<button class="btn btn-outline btn-sm" onclick="this.parentElement.remove()">✕</button>';
-      html += '</div>';
-    });
-    html += '</div><button class="btn btn-outline btn-sm" style="margin-top:4px" onclick="addIngRow()">+ 添加食材</button></div>';
-
-    // Steps
-    html += '<div style="margin-top:14px"><label>📝 做法步骤</label><div id="rf-steps">';
-    const steps = r ? r.steps : [''];
-    steps.forEach((s,i) => {
-      html += '<div class="ing-row"><span style="min-width:24px;color:var(--sub)">'+(i+1)+'.</span><input class="input" placeholder="步骤描述" value="'+escapeHtml(s||'')+'" data-step="text">';
-      if (i>0) html += '<button class="btn btn-outline btn-sm" onclick="this.parentElement.remove();renumberSteps()">✕</button>';
-      html += '</div>';
-    });
-    html += '</div><button class="btn btn-outline btn-sm" style="margin-top:4px" onclick="addStepRow()">+ 添加步骤</button></div>';
-
-    html += '<button class="btn btn-pri" style="width:100%;margin-top:16px" onclick="saveRecipe(\''+(r?r.id:'')+'\')">💾 保存菜谱</button>';
-    if (r) html += '<button class="btn btn-outline" style="width:100%;margin-top:8px;color:var(--err);border-color:var(--err)" onclick="deleteRecipe(\''+r.id+'\')">🗑 删除此菜谱</button>';
-
-    showModal(r?'✏️ 编辑菜谱':'➕ 添加菜谱', html);
-  });
-}
-
-function addIngRow() {
-  const div = document.createElement('div');
-  div.className = 'ing-row';
-  div.innerHTML = '<input class="input" placeholder="食材名" data-ing="name"><input class="input" placeholder="用量" data-ing="amount" style="max-width:70px"><select class="select" data-ing="unit" style="max-width:75px">'+['克','斤','个','勺','汤匙','毫升','杯','适量','片','根'].map(u=>'<option>'+u+'</option>').join('')+'</select><button class="btn btn-outline btn-sm" onclick="this.parentElement.remove()">✕</button>';
-  document.getElementById('rf-ings').appendChild(div);
-}
-
-function addStepRow() {
-  const div = document.createElement('div');
-  div.className = 'ing-row';
-  const n = document.querySelectorAll('#rf-steps .ing-row').length + 1;
-  div.innerHTML = '<span style="min-width:24px;color:var(--sub)">'+n+'.</span><input class="input" placeholder="步骤描述" data-step="text"><button class="btn btn-outline btn-sm" onclick="this.parentElement.remove();renumberSteps()">✕</button>';
-  document.getElementById('rf-steps').appendChild(div);
-}
-
-function renumberSteps() {
-  document.querySelectorAll('#rf-steps .ing-row').forEach((row,i) => {
-    row.querySelector('span').textContent = (i+1)+'.';
-  });
-}
-
-async function saveRecipe(editId) {
-  const name = document.getElementById('rf-name').value.trim();
-  if (!name) { alert('请输入菜名'); return; }
-  const ings = [];
-  document.querySelectorAll('#rf-ings .ing-row').forEach(row => {
-    const nameEl = row.querySelector('[data-ing="name"]');
-    const amtEl = row.querySelector('[data-ing="amount"]');
-    const unitEl = row.querySelector('[data-ing="unit"]');
-    if (nameEl && nameEl.value.trim()) {
-      ings.push({name:nameEl.value.trim(), amount:amtEl?amtEl.value.trim():'', unit:unitEl?unitEl.value:'克'});
-    }
-  });
-  const steps = [];
-  document.querySelectorAll('#rf-steps [data-step="text"]').forEach(el => {
-    if (el.value.trim()) steps.push(el.value.trim());
-  });
-
-  const recipe = {
-    id: editId || uid(),
-    name,
-    category: document.getElementById('rf-cat').value.trim() || '其他',
-    cookTime: parseInt(document.getElementById('rf-time').value) || 0,
-    servings: parseInt(document.getElementById('rf-serv').value) || 2,
-    rating: parseInt(document.getElementById('rf-rating').value) || 0,
-    tags: document.getElementById('rf-tags').value.trim(),
-    ingredients: ings,
-    steps,
-    createdAt: editId ? (await dbGetAll('recipes')).find(r=>r.id===editId)?.createdAt : new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  };
-
-  await dbPut('recipes', recipe);
-  closeModal();
-  renderRecipeList();
-}
-
-async function deleteRecipe(id) {
-  if (!confirm('确定删除此菜谱？')) return;
-  await dbDelete('recipes', id);
-  closeModal();
-  renderRecipeList();
-}
-
-async function openRecipeDetail(id) {
-  const recipes = await dbGetAll('recipes');
-  const r = recipes.find(r => r.id === id);
-  if (!r) return;
-  let html = '<h2 style="margin-bottom:8px">'+escapeHtml(r.name)+' ' + '*'.repeat(r.rating||0) + '</h2>';
-  html += '<div class="meta" style="margin-bottom:12px">[time] '+(r.cookTime||'?')+'分 · [ppl] '+(r.servings||'?')+'人 · [folder] '+escapeHtml(r.category||'其他')+'</div>';
-  if (r.ingredients && r.ingredients.length) {
-    html += '<div class="card"><strong>🥬 食材</strong><ul style="margin:8px 0 0 18px">';
-    r.ingredients.forEach(i => html += '<li>'+escapeHtml(i.name)+' '+escapeHtml(i.amount||'')+escapeHtml(i.unit||'')+'</li>');
-    html += '</ul></div>';
-  }
-  if (r.steps && r.steps.length) {
-    html += '<div class="card"><strong>📝 做法</strong><ol style="margin:8px 0 0 18px">';
-    r.steps.forEach(s => html += '<li style="margin-bottom:6px">'+escapeHtml(s)+'</li>');
-    html += '</ol></div>';
-  }
-  html += '<div style="display:flex;gap:8px;margin-top:12px">';
-  html += '<button class="btn btn-outline btn-sm" style="flex:1" onclick="closeModal();setTimeout(()=>openRecipeForm(\''+r.id+'\'),200)">✏️ 编辑</button>';
-  html += '<button class="btn btn-pri btn-sm" style="flex:1" onclick="addToShopping(\''+r.id+'\')">🛒 加入购物清单</button>';
-  html += '</div>';
-  showModal('📖 菜谱详情', html);
-}
-
-async function addToShopping(recipeId) {
-  const recipes = await dbGetAll('recipes');
-  const r = recipes.find(r => r.id === recipeId);
-  if (!r || !r.ingredients) return;
-  for (const ing of r.ingredients) {
-    await dbPut('shopping', {
-      id: uid(), name: ing.name, amount: ing.amount, unit: ing.unit,
-      category: guessCategory(ing.name), checked: false, source: r.name
-    });
-  }
-  closeModal();
-  alert('已加入购物清单！');
-}
-
-function guessCategory(name) {
-  if (/肉|鸡|鸭|鱼|虾|牛|猪|羊|排骨|五花|里脊/.test(name)) return '肉类';
-  if (/菜|瓜|菇|豆|茄|椒|葱|姜|蒜|笋|藕|萝卜|土豆|番茄|白菜|生菜|菠菜/.test(name)) return '生鲜';
-  if (/酱油|醋|盐|糖|料酒|蚝油|生抽|老抽|味精|鸡精|胡椒|花椒|辣椒|豆瓣|八角|桂皮|淀粉/.test(name)) return '调料';
-  return '其他';
-}
-
-// ===================== Shopping Module =====================
-async function renderShoppingList() {
-  const items = await dbGetAll('shopping');
-  const cats = ['生鲜','肉类','调料','其他'];
-  if (!items.length) {
-    document.getElementById('shop-list').innerHTML = '';
-    document.getElementById('shop-empty').style.display = 'block';
-    return;
-  }
-  document.getElementById('shop-empty').style.display = 'none';
-  let html = '';
-  cats.forEach(cat => {
-    const catItems = items.filter(i => (i.category||'其他') === cat);
-    if (!catItems.length) return;
-    html += '<div style="margin-bottom:12px"><strong style="color:var(--pri)">'+cat+'</strong></div>';
-    catItems.forEach(item => {
-      html += '<div class="shop-item '+(item.checked?'checked':'')+'">';
-      html += '<input type="checkbox" '+(item.checked?'checked':'')+' onchange="toggleShopItem(\''+item.id+'\')" style="width:20px;height:20px">';
-      html += '<span class="shop-name">'+escapeHtml(item.name)+' '+(item.amount||'')+escapeHtml(item.unit||'')+'</span>';
-      html += '<span style="font-size:var(--fs-sm);color:var(--sub)">'+escapeHtml(item.source||'')+'</span>';
-      html += '<span style="cursor:pointer;color:var(--err)" onclick="dbDelete(\'shopping\',\''+item.id+'\');renderShoppingList()">✕</span>';
-      html += '</div>';
-    });
-  });
-  document.getElementById('shop-list').innerHTML = html;
-}
-
-async function toggleShopItem(id) {
-  const items = await dbGetAll('shopping');
-  const item = items.find(i => i.id === id);
-  if (item) { item.checked = !item.checked; await dbPut('shopping', item); }
-  renderShoppingList();
-}
-
-async function importShoppingFromMeals() {
-  const meals = await dbGetAll('meals');
-  const recipes = await dbGetAll('recipes');
-  const recipeMap = {};
-  recipes.forEach(r => recipeMap[r.id] = r);
-  let count = 0;
-  for (const meal of meals) {
-    const r = recipeMap[meal.recipeId];
-    if (r && r.ingredients) {
-      for (const ing of r.ingredients) {
-        await dbPut('shopping', {
-          id: uid(), name: ing.name, amount: ing.amount, unit: ing.unit,
-          category: guessCategory(ing.name), checked: false, source: r.name
-        });
-        count++;
-      }
-    }
-  }
-  renderShoppingList();
-  alert('已从排班导入 '+count+' 项食材！');
-}
-
-// ===================== Tools Module =====================
-// Timer
-let timerInterval = null;
-let timerSeconds = 0;
-
-function setTimer(min) {
-  timerSeconds = min * 60;
-  startTimer();
-}
-
-function startCustomTimer() {
-  const min = parseInt(document.getElementById('timer-minutes').value);
-  if (!min || min <= 0) { alert('请输入有效分钟数'); return; }
-  timerSeconds = min * 60;
-  startTimer();
-}
-
-function startTimer() {
-  stopTimer();
-  updateTimerDisplay();
-  timerInterval = setInterval(() => {
-    timerSeconds--;
-    updateTimerDisplay();
-    if (timerSeconds <= 0) { stopTimer(); alarm(); }
-  }, 1000);
-}
-
-function stopTimer() {
-  if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
-}
-
-function updateTimerDisplay() {
-  const m = Math.floor(timerSeconds / 60);
-  const s = timerSeconds % 60;
-  document.getElementById('timer-display').textContent = String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
-}
-
-function alarm() {
-  try { document.getElementById('timer-alarm').play(); } catch(e) {}
-  alert('⏰ 时间到！');
-}
-
-// Fridge
-async function renderFridge() {
-  const items = await dbGetAll('fridge');
-  if (!items.length) {
-    document.getElementById('fridge-list').innerHTML = '<div style="color:var(--sub);text-align:center;padding:20px">冰箱空空如也</div>';
-    return;
-  }
-  let html = '';
-  items.forEach(item => {
-    const expSoon = item.expiryDate && new Date(item.expiryDate) <= new Date(Date.now()+3*86400000);
-    html += '<div class="fridge-item">';
-    html += '<div><strong>'+escapeHtml(item.name)+'</strong> '+escapeHtml(item.amount||'')+escapeHtml(item.unit||'')+'</div>';
-    html += '<div>';
-    if (item.expiryDate) html += '<span class="'+(expSoon?'exp-warn':'')+'" style="font-size:var(--fs-sm)">📅 '+item.expiryDate+'</span> ';
-    html += '<span style="cursor:pointer;color:var(--err)" onclick="dbDelete(\'fridge\',\''+item.id+'\');renderFridge()">✕</span></div>';
-    html += '</div>';
-  });
-  document.getElementById('fridge-list').innerHTML = html;
-}
-
-function openFridgeForm() {
-  let html = '<div style="margin-bottom:8px"><label>食材名称</label><input class="input" id="ff-name"></div>';
-  html += '<div style="display:flex;gap:8px"><div style="flex:1"><label>数量</label><input class="input" type="number" id="ff-amount"></div><div style="flex:1"><label>单位</label><select class="select" id="ff-unit">'+['克','斤','个','盒','瓶','包','升'].map(u=>'<option>'+u+'</option>').join('')+'</select></div></div>';
-  html += '<div style="margin-top:8px"><label>保质期</label><input class="input" type="date" id="ff-expiry"></div>';
-  html += '<button class="btn btn-pri" style="width:100%;margin-top:12px" onclick="saveFridgeItem()">保存</button>';
-  showModal('❄️ 添加食材', html);
-}
-
-async function saveFridgeItem() {
-  const name = document.getElementById('ff-name').value.trim();
-  if (!name) { alert('请输入食材名'); return; }
-  await dbPut('fridge', {
-    id: uid(),
-    name,
-    amount: document.getElementById('ff-amount').value,
-    unit: document.getElementById('ff-unit').value,
-    expiryDate: document.getElementById('ff-expiry').value,
-    addedAt: new Date().toISOString()
-  });
-  closeModal();
-  renderFridge();
-}
-
-// ===================== Data Export/Import =====================
-async function exportData() {
-  const data = {
-    recipes: await dbGetAll('recipes'),
-    meals: await dbGetAll('meals'),
-    shopping: await dbGetAll('shopping'),
-    fridge: await dbGetAll('fridge'),
-    settings: loadSettings(),
-    exportedAt: new Date().toISOString()
-  };
-  const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = '厨房菜谱-备份-'+new Date().toISOString().slice(0,10)+'.json';
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-function importData(input) {
-  const file = input.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = async function(e) {
-    try {
-      const data = JSON.parse(e.target.result);
-      if (!data.recipes && !data.meals) { alert('无效的备份文件'); return; }
-      if (confirm('导入将覆盖当前数据，确定继续？\n\n备份时间：'+(data.exportedAt||'未知'))) {
-        // Clear existing data
-        const stores = ['recipes','meals','shopping','fridge'];
-        for (const store of stores) {
-          const items = await dbGetAll(store);
-          for (const item of items) await dbDelete(store, item.id);
-        }
-        // Import
-        for (const store of stores) {
-          if (data[store]) {
-            for (const item of data[store]) await dbPut(store, item);
-          }
-        }
-        if (data.settings) saveSettings(data.settings);
-        applySettings();
-        alert('数据导入成功！');
-        location.reload();
-      }
-    } catch(err) { alert('文件解析失败：'+err.message); }
-  };
-  reader.readAsText(file);
-  input.value = '';
-}
-
-// ===================== Modal =====================
-function showModal(title, body) {
-  // Check if we're already in a modal (day picker scenario)
-  const existing = document.getElementById('modal-container').querySelector('.modal-mask.show');
-  const html = '<div class="modal-mask show"><div class="modal"><span class="modal-close" onclick="closeModal()">✕</span><h3>'+title+'</h3><div>'+body+'</div></div></div>';
-  document.getElementById('modal-container').innerHTML = html;
-}
-
-function closeModal() {
-  document.getElementById('modal-container').innerHTML = '';
-  // Refresh current view
-  if (currentTab === 'cal') renderCalendar();
-  if (currentTab === 'rec') renderRecipeList();
-  if (currentTab === 'shop') renderShoppingList();
-}
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
-
-// ===================== Init =====================
-(async function init() {
-  await openDB();
-  applySettings();
-  initCal();
-  switchTab('cal');
-  // Add some sample recipes if empty
-  const recipes = await dbGetAll('recipes');
-  if (!recipes.length) {
-    await dbPut('recipes', {
-      id: uid(), name:'番茄炒蛋', category:'素菜', cookTime:15, servings:2, rating:4, tags:'快手,下饭',
-      ingredients: [
-        {name:'番茄',amount:'2',unit:'个'},{name:'鸡蛋',amount:'3',unit:'个'},
-        {name:'盐',amount:'适量',unit:'适量'},{name:'糖',amount:'1',unit:'勺'}
-      ],
-      steps: ['番茄切块备用','鸡蛋打散加少许盐','热油炒蛋至凝固盛出','炒番茄出汁后加蛋回锅','加盐糖调味出锅'],
-      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
-    });
-    await dbPut('recipes', {
-      id: uid(), name:'青椒肉丝', category:'荤菜', cookTime:20, servings:2, rating:5, tags:'下饭,家常',
-      ingredients: [
-        {name:'猪里脊',amount:'200',unit:'克'},{name:'青椒',amount:'3',unit:'个'},
-        {name:'生抽',amount:'1',unit:'汤匙'},{name:'淀粉',amount:'1',unit:'勺'},
-        {name:'姜',amount:'2',unit:'片'},{name:'蒜',amount:'2',unit:'瓣'}
-      ],
-      steps: ['猪肉切丝，加生抽淀粉腌制10分钟','青椒切丝','热油滑炒肉丝至变色盛出','爆香姜蒜，下青椒翻炒','肉丝回锅，调味出锅'],
-      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
-    });
-    renderRecipeList();
-  }
-})();
-
+// ===== Kitchen Recipes v2 - Core App =====
+// ===== Settings & Person System =====
+const LS={get(k,d){try{const v=localStorage.getItem('k_'+k);return v!==null?JSON.parse(v):d}catch(e){return d}},set(k,v){localStorage.setItem('k_'+k,JSON.stringify(v))}};
+let cfg=LS.get('cfg',{theme:'green',dark:false,fs:'m',mini:false,wp:'',wpOp:0.3,who:'a',personA:'Me',personB:'You',allergies:[],wdUrl:'',wdUser:'',wdPass:''});
+const TH={green:{p:'#5b8c5a',b:'#f8f6f2',l:'#e8f5e8'},cream:{p:'#c4956a',b:'#fdf8f3',l:'#fdf0e5'},blue:{p:'#7b9eb3',b:'#f4f7f9',l:'#e6eef4'},purple:{p:'#9b7ec4',b:'#f9f6fc',l:'#f0e8f8'},gray:{p:'#7d8b8f',b:'#f5f5f5',l:'#e8ebec'}};
+let T=TH[cfg.theme]||TH.green;
+function who(){return cfg.who==='b'?cfg.personB:cfg.personA}
+function applyTheme(){T=TH[cfg.theme]||TH.green;const r=document.documentElement;const d=cfg.dark;r.style.setProperty('--pri',d?'#6db36c':T.p);r.style.setProperty('--bg',d?'#1a1a1a':T.b);r.style.setProperty('--card',d?'#262626':'#fff');r.style.setProperty('--text',d?'#e0e0e0':'#2c2c2c');r.style.setProperty('--sub',d?'#888':'#999');r.style.setProperty('--border',d?'#333':'#e8e4df');r.style.setProperty('--pri-lt',d?'#1e3320':T.l);r.style.setProperty('--fs',{s:'13px',m:'15px',l:'17px'}[cfg.fs]||'15px');r.style.setProperty('--fs-sm',{s:'11px',m:'13px',l:'15px'}[cfg.fs]||'13px');if(cfg.wp&&!d){document.body.style.backgroundImage='url('+cfg.wp+')';document.body.style.backgroundSize='cover';document.body.style.backgroundAttachment='fixed'}else{document.body.style.backgroundImage=''};LS.set('cfg',cfg)}
+
+// ===== IndexedDB =====
+let db;
+function odb(){return new Promise((res,rej)=>{const r=indexedDB.open('KV2',1);r.onupgradeneeded=e=>{const d=e.target.result;['recipes','meals','shop','fridge'].forEach(s=>{if(!d.objectStoreNames.contains(s))d.createObjectStore(s,{keyPath:'id'})})};r.onsuccess=e=>{db=e.target.result;res(db)};r.onerror=()=>rej(r.error)})}
+function dput(s,o){return new Promise((res,rej)=>{const t=db.transaction(s,'readwrite');t.objectStore(s).put(o);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})}
+function dget(s){return new Promise((res,rej)=>{const t=db.transaction(s,'readonly');const r=t.objectStore(s).getAll();r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+function ddel(s,id){return new Promise((res,rej)=>{const t=db.transaction(s,'readwrite');t.objectStore(s).delete(id);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})}
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
+
+// ===== Navigation =====
+let tab='cal',cat=null,cy,cm;
+function nav(t){tab=t;document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));document.getElementById('pg-'+t).classList.add('active');document.querySelectorAll('.tab-item').forEach(e=>e.classList.toggle('act',e.dataset.tab===t));if(t==='cal')rcal();if(t==='rec')rrec();if(t==='shop')rshop();if(t==='tools'){rfridge();renderTimers()};if(t==='me')rset()}
+function rail(){nav(tab)}
+
+// ===== Calendar =====
+function ical(){const n=new Date();cy=n.getFullYear();cm=n.getMonth()+1}
+function calP(){cm--;if(cm<1){cm=12;cy--}rcal()}
+function calN(){cm++;if(cm>12){cm=1;cy++}rcal()}
+async function rcal(){const dim=new Date(cy,cm,0).getDate(),fd=new Date(cy,cm-1,1).getDay(),td=new Date();document.getElementById('cal-h').textContent=cy+'/'+cm;let h='';['Su','Mo','Tu','We','Th','Fr','Sa'].forEach(d=>h+='<div class="cal-day-name">'+d+'</div>');for(let i=fd-1;i>=0;i--){h+='<div class="cal-day other">'+(new Date(cy,cm-1,-i).getDate())+'</div>'};const ms=await dget('meals');for(let d=1;d<=dim;d++){let c='cal-day';if(td.getFullYear()===cy&&td.getMonth()+1===cm&&td.getDate()===d)c+=' today';const ds=cy+'-'+String(cm).padStart(2,'0')+'-'+String(d).padStart(2,'0');const dm=ms.filter(m=>m.date===ds);let dt='';if(dm.some(m=>m.type==='bf'))dt+='<span class="dot bf"></span>';if(dm.some(m=>m.type==='lu'))dt+='<span class="dot lu"></span>';if(dm.some(m=>m.type==='di'))dt+='<span class="dot di"></span>';h+='<div class="'+c+'" onclick="oday(\''+ds+'\')">'+d+'<div class="dots">'+dt+'</div></div>'}document.getElementById('cal-grid').innerHTML=h}
+async function oday(ds){const ms=await dget('meals'),rs=await dget('recipes'),rm={};rs.forEach(r=>rm[r.id]=r);const dm=ms.filter(m=>m.date===ds);let h='';[{t:'bf',n:'Breakfast'},{t:'lu',n:'Lunch'},{t:'di',n:'Dinner'}].forEach(ty=>{const tm=dm.filter(m=>m.type===ty.t);h+='<div style="margin-bottom:12px"><strong>'+ty.n+'</strong><div style="margin:4px 0">';tm.forEach(m=>{h+='<span class="tag" style="cursor:pointer" onclick="dmeal(\''+m.id+'\',\''+ds+'\')">'+eh(rm[m.recipeId]?rm[m.recipeId].name:'?')+' ['+eh(m.person||'')+'] x</span> '});h+='</div><button class="btn btn-outline btn-sm" onclick="pick(\''+ds+'\',\''+ty.t+'\')">+ Add</button></div>'});showM('Date '+ds,h)}
+async function pick(ds,ty){const rs=await dget('recipes');let h='<div style="max-height:50vh;overflow-y:auto">';rs.forEach(r=>{const ha=chkAl(r);h+='<div class="card recipe-card" onclick="ameal(\''+ds+'\',\''+ty+'\',\''+r.id+'\')" style="padding:10px"><div class="name">'+eh(r.name)+(ha?' <span style="color:#e8883a">[!]</span>':'')+'</div><div class="meta">'+'*'.repeat(r.rating||0)+' '+eh(r.category||'')+'</div></div>'});h+='</div>';showM('Pick Recipe',h)}
+function chkAl(r){if(!cfg.allergies||!cfg.allergies.length)return false;const ings=(r.ingredients||[]).map(i=>i.name);return cfg.allergies.some(a=>ings.some(i=>i.includes(a.name)))}
+async function ameal(ds,ty,rid){const rs=await dget('recipes');const r=rs.find(r=>r.id===rid);if(r&&chkAl(r)){if(!confirm('Allergen alert! Add anyway?'))return}await dput('meals',{id:uid(),date:ds,type:ty,recipeId:rid,recipeName:r?r.name:'',person:who()});closeM();oday(ds);rcal()}
+async function dmeal(mid,ds){await ddel('meals',mid);closeM();oday(ds);rcal()}
+
+// ===== Recipes =====
+async function rrec(){const rs=await dget('recipes');const q=(document.getElementById('rec-s')?.value||'').toLowerCase();let f=rs;if(q)f=f.filter(r=>r.name.toLowerCase().includes(q)||(r.ingredients||[]).some(i=>i.name.toLowerCase().includes(q)));if(cat)f=f.filter(r=>r.category===cat);const cats=[...new Set(rs.map(r=>r.category||'Other'))];let ch='<span class="tag '+(cat===null?'act':'')+'" onclick="cat=null;rrec()">All('+rs.length+')</span>';cats.forEach(c=>ch+='<span class="tag '+(cat===c?'act':'')+'" onclick="cat=\''+eh(c)+'\';rrec()">'+eh(c)+'</span>');document.getElementById('rec-cats').innerHTML=ch;if(!f.length){document.getElementById('rec-list').innerHTML='<div style="text-align:center;padding:40px;color:var(--sub)">No recipes yet</div>';return}let h='';f.forEach(r=>{h+='<div class="card recipe-card" onclick="vrec(\''+r.id+'\')"><div class="name">'+eh(r.name)+' '+'*'.repeat(r.rating||0)+' ['+eh(r.person||'')+']</div><div class="meta">T '+(r.cookTime||'?')+'min  P '+(r.servings||'?')+'ppl  '+eh(r.category||'Other')+'</div>'+(r.tags?'<div style="margin-top:4px">'+r.tags.split(/[,，]/).map(t=>'<span class="tag">'+eh(t.trim())+'</span>').join('')+'</div>':'')+'</div>'});document.getElementById('rec-list').innerHTML=h}
+function oform(eid){dget('recipes').then(async rs=>{const r=eid?rs.find(r=>r.id===eid):null;let h='<div style="margin-bottom:8px"><label>Name</label><input class="input" id="rf-n" value="'+eh(r?r.name:'')+'"></div>';h+='<div style="display:flex;gap:8px"><div style="flex:1"><label>Category</label><input class="input" id="rf-c" value="'+eh(r?r.category:'')+'"></div><div style="flex:1"><label>Time(min)</label><input class="input" type="number" id="rf-t" value="'+(r?r.cookTime:'')+'"></div></div>';h+='<div style="display:flex;gap:8px;margin-top:8px"><div style="flex:1"><label>Servings</label><input class="input" type="number" id="rf-sv" value="'+(r?r.servings:'2')+'"></div><div style="flex:1"><label>Rating</label><select class="select" id="rf-rt"><option value="0">None</option>'+[1,2,3,4,5].map(v=>'<option value="'+v+'"'+(r&&r.rating===v?' selected':'')+'>'+'*'.repeat(v)+'</option>').join('')+'</select></div></div>';h+='<div style="margin-top:8px"><label>Tags (comma)</label><input class="input" id="rf-tg" value="'+eh(r?r.tags||'':'')+'"></div>';h+='<div style="margin-top:8px"><label>Source Link</label><input class="input" id="rf-lk" value="'+eh(r?r.sourceLink||'':'')+'"></div>';h+='<div style="margin-top:14px"><label>Ingredients</label><div id="rf-ings">';const ings=r?r.ingredients:[{name:'',amount:'',unit:'g',note:'',price:''}];ings.forEach((ing,i)=>{h+='<div class="ing-row"><input class="input" placeholder="Name" value="'+eh(ing.name||'')+'" data-ing="name"><input class="input" placeholder="Amt" value="'+eh(ing.amount||'')+'" data-ing="amt" style="max-width:55px"><select class="select" data-ing="unit" style="max-width:60px">'+['g','jin','ge','sp','tbsp','ml','cup'].map(u=>'<option'+(ing.unit===u?' selected':'')+'>'+u+'</option>').join('')+'</select><input class="input" placeholder="Note" value="'+eh(ing.note||'')+'" data-ing="note" style="max-width:60px"><input class="input" placeholder="Price" value="'+eh(ing.price||'')+'" data-ing="price" style="max-width:55px">';if(i>0)h+='<button class="btn btn-outline btn-sm" onclick="this.parentElement.remove()">x</button>';h+='</div>'});h+='</div><button class="btn btn-outline btn-sm" style="margin-top:4px" onclick="addIr()">+ Ingredient</button></div>';h+='<div style="margin-top:14px"><label>Steps</label><div id="rf-steps">';const st=r?r.steps:[''];st.forEach((s,i)=>{h+='<div class="ing-row"><span style="min-width:20px">'+(i+1)+'.</span><input class="input" placeholder="Step" value="'+eh(s||'')+'" data-step="text">';if(i>0)h+='<button class="btn btn-outline btn-sm" onclick="this.parentElement.remove();rns()">x</button>';h+='</div>'});h+='</div><button class="btn btn-outline btn-sm" style="margin-top:4px" onclick="addSr()">+ Step</button></div>';h+='<button class="btn btn-pri" style="width:100%;margin-top:16px" onclick="srec(\''+(r?r.id:'')+'\')">Save Recipe</button>';if(r)h+='<button class="btn btn-outline" style="width:100%;margin-top:8px;color:var(--err);border-color:var(--err)" onclick="drec(\''+r.id+'\')">Delete</button>';showM(r?'Edit':'New Recipe',h)})}
+function addIr(){const d=document.createElement('div');d.className='ing-row';d.innerHTML='<input class="input" placeholder="Name" data-ing="name"><input class="input" placeholder="Amt" data-ing="amt" style="max-width:55px"><select class="select" data-ing="unit" style="max-width:60px">'+['g','jin','ge','sp','tbsp','ml','cup'].map(u=>'<option>'+u+'</option>').join('')+'</select><input class="input" placeholder="Note" data-ing="note" style="max-width:60px"><input class="input" placeholder="Price" data-ing="price" style="max-width:55px"><button class="btn btn-outline btn-sm" onclick="this.parentElement.remove()">x</button>';document.getElementById('rf-ings').appendChild(d)}
+function addSr(){const d=document.createElement('div');d.className='ing-row';const n=document.querySelectorAll('#rf-steps .ing-row').length+1;d.innerHTML='<span style="min-width:20px">'+n+'.</span><input class="input" placeholder="Step" data-step="text"><button class="btn btn-outline btn-sm" onclick="this.parentElement.remove();rns()">x</button>';document.getElementById('rf-steps').appendChild(d)}
+function rns(){document.querySelectorAll('#rf-steps .ing-row').forEach((r,i)=>{r.querySelector('span').textContent=(i+1)+'.'})}
+async function srec(eid){const nm=document.getElementById('rf-n').value.trim();if(!nm){alert('Enter name');return}const ings=[];document.querySelectorAll('#rf-ings .ing-row').forEach(row=>{const n=row.querySelector('[data-ing="name"]'),a=row.querySelector('[data-ing="amt"]'),u=row.querySelector('[data-ing="unit"]'),nt=row.querySelector('[data-ing="note"]'),p=row.querySelector('[data-ing="price"]');if(n&&n.value.trim())ings.push({name:n.value.trim(),amount:a?a.value.trim():'',unit:u?u.value:'g',note:nt?nt.value.trim():'',price:p?p.value.trim():''})});const st=[];document.querySelectorAll('#rf-steps [data-step="text"]').forEach(el=>{if(el.value.trim())st.push(el.value.trim())});const rec={id:eid||uid(),name:nm,category:document.getElementById('rf-c').value.trim()||'Other',cookTime:parseInt(document.getElementById('rf-t').value)||0,servings:parseInt(document.getElementById('rf-sv').value)||2,rating:parseInt(document.getElementById('rf-rt').value)||0,tags:document.getElementById('rf-tg').value.trim(),sourceLink:document.getElementById('rf-lk').value.trim(),ingredients:ings,steps:st,person:who(),createdAt:eid?(await dget('recipes')).find(r=>r.id===eid)?.createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};await dput('recipes',rec);closeM();rrec()}
+async function drec(id){if(!confirm('Delete?'))return;await ddel('recipes',id);closeM();rrec()}
+async function vrec(id){const rs=await dget('recipes');const r=rs.find(r=>r.id===id);if(!r)return;let h='<h2 style="margin-bottom:8px">'+eh(r.name)+' '+'*'.repeat(r.rating||0)+' ['+eh(r.person||'')+']</h2>';h+='<div class="meta">T '+(r.cookTime||'?')+'min  P '+(r.servings||'?')+'ppl  '+eh(r.category||'Other')+'</div>';if(r.sourceLink)h+='<div style="margin-top:4px;font-size:var(--fs-sm)"><a href="'+eh(r.sourceLink)+'" target="_blank">Source</a></div>';if(r.ingredients&&r.ingredients.length){h+='<div class="card"><strong>Ingredients</strong><ul style="margin:6px 0 0 16px">';r.ingredients.forEach(i=>h+='<li>'+eh(i.name)+' '+eh(i.amount||'')+eh(i.unit||'')+(i.note?' ('+eh(i.note)+')':'')+(i.price?' [$'+i.price+']':'')+'</li>');h+='</ul></div>'}if(r.steps&&r.steps.length){h+='<div class="card"><strong>Steps</strong><ol style="margin:6px 0 0 16px">';r.steps.forEach(s=>h+='<li style="margin-bottom:4px">'+eh(s)+'</li>');h+='</ol></div>'}h+='<div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-outline btn-sm" style="flex:1" onclick="closeM();setTimeout(()=>oform(\''+r.id+'\'),200)">Edit</button><button class="btn btn-pri btn-sm" style="flex:1" onclick="atoshop(\''+r.id+'\')">To Shopping</button></div>';showM('Recipe',h)}
+async function atoshop(rid){const rs=await dget('recipes');const r=rs.find(r=>r.id===rid);if(!r||!r.ingredients)return;for(const ing of r.ingredients){await dput('shop',{id:uid(),name:ing.name,amount:ing.amount,unit:ing.unit,cat:gcat(ing.name),checked:false,src:r.name})}closeM();alert('Added!')}
+function gcat(n){if(/meat|chicken|fish|beef|pork|shrimp|lamb/i.test(n))return'Meat';if(/veg|mushroom|tofu|tomato|potato|onion|garlic|pepper|cabbage|spinach/i.test(n))return'Fresh';if(/soy|vinegar|salt|sugar|oil|sauce|spice/i.test(n))return'Season';return'Other'}
+
+// ===== Link Import =====
+function olink(){let h='<div style="margin-bottom:8px"><label>Paste URL (Douyin/XHS/Xiachufang)</label><input class="input" id="li-url" placeholder="https://..."></div>';h+='<p style="font-size:var(--fs-sm);color:var(--sub);margin-bottom:12px">We will try to extract the recipe name via proxy.</p>';h+='<button class="btn btn-pri" style="width:100%" onclick="tryLink()">Import</button>';showM('Import Link',h)}
+async function tryLink(){const url=document.getElementById('li-url').value.trim();if(!url){alert('Paste a URL');return}let title='';try{const proxy='https://corsproxy.io/?url='+encodeURIComponent(url);const resp=await fetch(proxy,{signal:AbortSignal.timeout(8000)});const html=await resp.text();const m=html.match(/<title[^>]*>([^<]+)<\/title>/i);if(m)title=m[1].replace(/[|\\-–_].*/,'').trim().slice(0,50)}catch(e){}closeM();if(title){if(confirm('Found: '+title+'\n\nCreate recipe?')){oform();setTimeout(()=>{const el=document.getElementById('rf-n');if(el)el.value=title;const lk=document.getElementById('rf-lk');if(lk)lk.value=url},300)}}else{alert('Could not extract info.\nThe page may require login.\nPlease open the link and copy manually.')}}
+
+// ===== Shopping =====
+async function rshop(){const items=await dget('shop');const cats=['Fresh','Meat','Season','Other'];if(!items.length){document.getElementById('shop-empty').style.display='block';document.getElementById('shop-list').innerHTML='';return}document.getElementById('shop-empty').style.display='none';let h='';cats.forEach(cat=>{const ci=items.filter(i=>(i.cat||'Other')===cat);if(!ci.length)return;h+='<div style="margin-bottom:8px"><strong style="color:var(--pri)">'+cat+'</strong></div>';ci.forEach(item=>{h+='<div class="shop-item '+(item.checked?'checked':'')+'"><input type="checkbox" '+(item.checked?'checked':'')+' onchange="tshop(\''+item.id+'\')"><span class="shop-name">'+eh(item.name)+' '+(item.amount||'')+eh(item.unit||'')+'</span><span style="font-size:var(--fs-sm);color:var(--sub)">'+eh(item.src||'')+'</span><span style="cursor:pointer;color:var(--err)" onclick="ddel(\'shop\',\''+item.id+'\');rshop()">x</span></div>'})});document.getElementById('shop-list').innerHTML=h}
+async function tshop(id){const items=await dget('shop');const item=items.find(i=>i.id===id);if(item){item.checked=!item.checked;await dput('shop',item)}rshop()}
+async function imshop(){const ms=await dget('meals'),rs=await dget('recipes'),rm={};rs.forEach(r=>rm[r.id]=r);let c=0;for(const m of ms){const r=rm[m.recipeId];if(r&&r.ingredients){for(const ing of r.ingredients){await dput('shop',{id:uid(),name:ing.name,amount:ing.amount,unit:ing.unit,cat:gcat(ing.name),checked:false,src:r.name});c++}}}rshop();alert('Imported '+c+' items!')}
+
+// ===== Tools: Multi-Timer =====
+let timers=[],tcid=0;
+function newTimer(){tcid++;timers.push({id:tcid,sec:0,int:null,paused:true});renderTimers()}
+function setTSec(tid,sec){const t=timers.find(t=>t.id===tid);if(!t)return;t.sec=sec;startT(tid)}
+function startT(tid){const t=timers.find(t=>t.id===tid);if(!t)return;stopT(tid);t.paused=false;renderTimers();t.int=setInterval(()=>{t.sec--;renderTimers();if(t.sec<=0){stopT(tid);alert('Timer '+tid+' done!')}},1000)}
+function stopT(tid){const t=timers.find(t=>t.id===tid);if(!t||!t.int)return;clearInterval(t.int);t.int=null;t.paused=true;renderTimers()}
+function togT(tid){const t=timers.find(t=>t.id===tid);if(!t)return;if(t.int){stopT(tid)}else if(t.sec>0){startT(tid)}}
+function resT(tid){const t=timers.find(t=>t.id===tid);if(!t)return;if(t.int){clearInterval(t.int);t.int=null}t.sec=0;t.paused=false;renderTimers()}
+function delT(tid){const t=timers.find(t=>t.id===tid);if(t&&t.int)clearInterval(t.int);timers=timers.filter(t=>t.id!==tid);renderTimers()}
+function renderTimers(){let h='<button class="btn btn-outline btn-sm" onclick="newTimer()" style="margin-bottom:12px">+ New Timer</button>';timers.forEach(t=>{const m=Math.floor(t.sec/60),s=t.sec%60;h+='<div class="card" style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:1.8em;font-weight:800;font-variant-numeric:tabular-nums">'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')+'</span><span style="font-size:var(--fs-sm);color:var(--sub)">#'+t.id+(t.paused?' [Paused]':' [Running]')+'</span></div><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:8px">';[1,3,5,7,10,15,30].forEach(min=>h+='<button class="btn btn-outline btn-sm" onclick="setTSec('+t.id+','+(min*60)+')">'+min+'m</button>');h+='<button class="btn btn-outline btn-sm" onclick="togT('+t.id+')">'+(t.int?'Pause':'Resume')+'</button><button class="btn btn-outline btn-sm" onclick="resT('+t.id+')">Reset</button><button class="btn btn-outline btn-sm" style="color:var(--err);border-color:var(--err)" onclick="delT('+t.id+')">Del</button></div></div>'});document.getElementById('timer-cont').innerHTML=h||'<div style="color:var(--sub);text-align:center;padding:20px">No timers. Click + to create.</div>'}
+
+// ===== Fridge =====
+async function rfridge(){const items=await dget('fridge');if(!items.length){document.getElementById('fridge-list').innerHTML='<div style="color:var(--sub);text-align:center;padding:20px">Empty</div>';return}let h='';items.forEach(item=>{const exp=item.expiryDate&&new Date(item.expiryDate)<=new Date(Date.now()+3*86400000);h+='<div class="fridge-item"><div><strong>'+eh(item.name)+'</strong> '+eh(item.amount||'')+eh(item.unit||'')+'</div><div>';if(item.expiryDate)h+='<span class="'+(exp?'exp-warn':'')+'" style="font-size:var(--fs-sm)">Exp '+item.expiryDate+'</span> ';h+='<span style="cursor:pointer;color:var(--err)" onclick="ddel(\'fridge\',\''+item.id+'\');rfridge()">x</span></div></div>'});document.getElementById('fridge-list').innerHTML=h}
+function ofridge(){let h='<div style="margin-bottom:8px"><label>Name</label><input class="input" id="ff-n"></div>';h+='<div style="display:flex;gap:8px"><div style="flex:1"><label>Amount</label><input class="input" type="number" id="ff-a"></div><div style="flex:1"><label>Unit</label><select class="select" id="ff-u">'+['g','jin','ge','box','bottle','bag','L'].map(u=>'<option>'+u+'</option>').join('')+'</select></div></div>';h+='<div style="margin-top:8px"><label>Expiry</label><input class="input" type="date" id="ff-e"></div>';h+='<button class="btn btn-pri" style="width:100%;margin-top:12px" onclick="sfridge()">Save</button>';showM('Add to Fridge',h)}
+async function sfridge(){const nm=document.getElementById('ff-n').value.trim();if(!nm){alert('Enter name');return}await dput('fridge',{id:uid(),name:nm,amount:document.getElementById('ff-a').value,unit:document.getElementById('ff-u').value,expiryDate:document.getElementById('ff-e').value,addedAt:new Date().toISOString()});closeM();rfridge()}
+
+// ===== Settings =====
+function rset(){let h='';h+='<div class="card"><h3>Person</h3><p>Current: <strong>'+eh(who())+'</strong></p><button class="btn btn-pri btn-sm" onclick="cfg.who=cfg.who===\'b\'?\'a\':\'b\';LS.set(\'cfg\',cfg);rset()">Switch</button></div>';h+='<div class="card"><h3>Theme</h3><div style="display:flex;gap:6px;flex-wrap:wrap">';Object.entries(TH).forEach(([k,v])=>{h+='<div class="theme-dot '+(cfg.theme===k?'sel':'')+'" style="background:'+v.p+'" onclick="cfg.theme=\''+k+'\';applyTheme();rset()"></div>'});h+='</div><div style="margin-top:8px"><label><input type="checkbox" '+(cfg.dark?'checked':'')+' onchange="cfg.dark=this.checked;applyTheme();rset()"> Dark Mode</label></div></div>';h+='<div class="card"><h3>Font</h3><div style="display:flex;gap:8px">';['s','m','l'].forEach(f=>{h+='<button class="btn '+(cfg.fs===f?'btn-pri':'btn-outline')+' btn-sm" onclick="cfg.fs=\''+f+'\';applyTheme();rset()">'+{s:'S',m:'M',l:'L'}[f]+'</button>'});h+='</div></div>';h+='<div class="card"><h3>Wallpaper</h3><input type="file" accept="image/*" onchange="uwp(this)" style="margin-bottom:8px"><br><label>Opacity: <span id="wpl">'+(cfg.wpOp||0.3)+'</span></label><input type="range" min="0" max="1" step="0.1" value="'+(cfg.wpOp||0.3)+'" oninput="cfg.wpOp=parseFloat(this.value);document.getElementById(\'wpl\').textContent=this.value;applyTheme()"><br><button class="btn btn-outline btn-sm" onclick="cfg.wp=\'\';applyTheme();rset()" style="margin-top:8px">Remove</button></div>';h+='<div class="card"><h3>Allergies</h3><div id="al-list"></div><button class="btn btn-outline btn-sm" onclick="if(!cfg.allergies)cfg.allergies=[];cfg.allergies.push({name:\'\',level:\'warn\'});LS.set(\'cfg\',cfg);rset()" style="margin-top:6px">+ Add</button></div>';h+='<div class="card"><h3>Sync (WebDAV)</h3><input class="input" placeholder="URL" id="wd-url" value="'+eh(cfg.wdUrl||'')+'" style="margin-bottom:6px"><input class="input" placeholder="User" id="wd-user" value="'+eh(cfg.wdUser||'')+'" style="margin-bottom:6px"><input class="input" type="password" placeholder="Pass" id="wd-pass" style="margin-bottom:8px"><button class="btn btn-pri btn-sm" onclick="cfg.wdUrl=document.getElementById(\'wd-url\').value;cfg.wdUser=document.getElementById(\'wd-user\').value;cfg.wdPass=document.getElementById(\'wd-pass\').value;LS.set(\'cfg\',cfg);alert(\'Saved\')">Save</button><button class="btn btn-outline btn-sm" onclick="wsync()" style="margin-left:6px">Sync</button></div>';h+='<div class="card"><h3>Data</h3><button class="btn btn-outline" style="width:100%;margin-bottom:8px" onclick="exportD()">Export (JSON)</button><button class="btn btn-outline" style="width:100%" onclick="document.getElementById(\'impf\').click()">Import</button><input type="file" id="impf" accept=".json" style="display:none" onchange="importD(this)"></div>';h+='<div style="text-align:center;padding:20px;color:var(--sub);font-size:var(--fs-sm)">Kitchen v2.0  Local Storage</div>';document.getElementById('set-cont').innerHTML=h;ral()}
+function uwp(input){const file=input.files[0];if(!file)return;const reader=new FileReader();reader.onload=function(e){const img=new Image();img.onload=function(){const c=document.createElement('canvas');const r=800/img.width;c.width=800;c.height=img.height*r;c.getContext('2d').drawImage(img,0,0,c.width,c.height);cfg.wp=c.toDataURL('image/jpeg',0.6);applyTheme();rset()};img.src=e.target.result};reader.readAsDataURL(file)}
+function ral(){const al=cfg.allergies||[];let h='';al.forEach((a,i)=>{h+='<div style="display:flex;gap:4px;align-items:center;margin-bottom:4px"><input class="input" value="'+eh(a.name)+'" id="aln-'+i+'" style="flex:1" placeholder="Name"><select class="select" id="all-'+i+'" style="max-width:90px"><option value="block"'+(a.level==='block'?' selected':'')+'>Block</option><option value="warn"'+(a.level==='warn'?' selected':'')+'>Warn</option></select><button class="btn btn-outline btn-sm" style="color:var(--err)" onclick="cfg.allergies.splice('+i+',1);LS.set(\'cfg\',cfg);rset()">x</button></div>'});document.getElementById('al-list').innerHTML=h||'<div style="color:var(--sub);font-size:var(--fs-sm)">None</div>'}
+
+// ===== Data Export/Import =====
+async function exportD(){const data={recipes:await dget('recipes'),meals:await dget('meals'),shop:await dget('shop'),fridge:await dget('fridge'),cfg:cfg,exportedAt:new Date().toISOString()};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='kb-'+new Date().toISOString().slice(0,10)+'.json';a.click()}
+function importD(input){const file=input.files[0];if(!file)return;const reader=new FileReader();reader.onload=async function(e){try{const data=JSON.parse(e.target.result);if(!confirm('Import backup from '+(data.exportedAt||'?')+'?'))return;if(data.recipes)for(const r of data.recipes)await dput('recipes',r);if(data.meals)for(const m of data.meals)await dput('meals',m);if(data.shop)for(const s of data.shop)await dput('shop',s);if(data.fridge)for(const f of data.fridge)await dput('fridge',f);if(data.cfg){cfg=data.cfg;LS.set('cfg',cfg);applyTheme()}alert('Done! Reloading...');location.reload()}catch(err){alert('Failed: '+err.message)}};reader.readAsText(file);input.value=''}
+
+// ===== WebDAV Sync =====
+async function wsync(){if(!cfg.wdUrl){alert('Configure WebDAV first');return}try{const resp=await fetch(cfg.wdUrl+'/kitchen-backup.json',{headers:{'Authorization':'Basic '+btoa(cfg.wdUser+':'+cfg.wdPass)}});if(resp.ok){const remote=await resp.json();const local=JSON.parse(localStorage.getItem('k_cfg')||'{}');if(remote.exportedAt&&local.exportedAt&&remote.exportedAt<=local.exportedAt){alert('Local is newer. Upload?');return}if(remote.recipes)for(const r of remote.recipes)await dput('recipes',r);if(remote.cfg){cfg=remote.cfg;LS.set('cfg',cfg)}alert('Synced!');location.reload()}else if(resp.status===404){const data={recipes:await dget('recipes'),meals:await dget('meals'),shop:await dget('shop'),fridge:await dget('fridge'),cfg:cfg,exportedAt:new Date().toISOString()};await fetch(cfg.wdUrl+'/kitchen-backup.json',{method:'PUT',headers:{'Authorization':'Basic '+btoa(cfg.wdUser+':'+cfg.wdPass),'Content-Type':'application/json'},body:JSON.stringify(data)});alert('Uploaded!')}}catch(e){alert('Sync failed: '+e.message)}}
+
+// ===== Modal =====
+function showM(title,body){document.getElementById('modal-cont').innerHTML='<div class="modal-mask show"><div class="modal"><span class="modal-close" onclick="closeM()">x</span><h3>'+title+'</h3><div>'+body+'</div></div></div>'}
+function closeM(){document.getElementById('modal-cont').innerHTML='';rail()}
+function eh(s){if(!s)return'';const d=document.createElement('div');d.textContent=String(s);return d.innerHTML}
+
+// ===== Init =====
+(async function(){await odb();applyTheme();ical();const rs=await dget('recipes');if(!rs.length){await dput('recipes',{id:uid(),name:'Tomato Eggs',category:'Veg',cookTime:15,servings:2,rating:4,tags:'quick,rice',ingredients:[{name:'tomato',amount:'2',unit:'ge'},{name:'egg',amount:'3',unit:'ge'},{name:'salt',amount:'1',unit:'sp'}],steps:['Chop tomatoes','Beat eggs','Fry eggs','Add tomatoes','Season'],person:cfg.personA,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});await dput('recipes',{id:uid(),name:'Beef Pepper',category:'Meat',cookTime:20,servings:2,rating:5,tags:'savory',ingredients:[{name:'beef',amount:'200',unit:'g'},{name:'green pepper',amount:'3',unit:'ge'},{name:'soy sauce',amount:'1',unit:'sp'}],steps:['Slice beef','Marinate','Fry beef','Add peppers','Season'],person:cfg.personB,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()})}nav('cal');document.querySelectorAll('.tab-item').forEach(el=>{el.addEventListener('click',()=>nav(el.dataset.tab))})})();

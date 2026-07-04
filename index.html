@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.json">
-<title>Kitchen v2</title>
+<title>厨房菜谱</title>
 <style>
 :root{--bg:#f8f6f2;--card:#fff;--text:#2c2c2c;--sub:#999;--pri:#5b8c5a;--pri-lt:#e8f5e8;--warn:#e8883a;--err:#e05555;--border:#e8e4df;--tab-bg:#fff;--shadow:0 1px 3px rgba(0,0,0,.04);--fs:15px;--fs-sm:13px;--fs-lg:17px}
 *{margin:0;padding:0;box-sizing:border-box}
@@ -66,34 +66,34 @@ label{font-size:var(--fs-sm);color:var(--sub);display:block;margin-bottom:4px;fo
 <body>
 <div class="app">
   <div class="page active" id="pg-cal">
-    <div class="page-header"><button class="btn btn-outline btn-sm" onclick="calP()">Prev</button><h2 id="cal-h">----/--</h2><button class="btn btn-outline btn-sm" onclick="calN()">Next</button></div>
+    <div class="page-header"><button class="btn btn-outline btn-sm" onclick="calP()">上月</button><h2 id="cal-h">----/--</h2><button class="btn btn-outline btn-sm" onclick="calN()">下月</button></div>
     <div class="cal-grid" id="cal-grid"></div>
   </div>
   <div class="page" id="pg-rec">
-    <div class="page-header"><h2>Recipes</h2><div style="display:flex;gap:6px"><button class="btn btn-outline btn-sm" onclick="olink()">Link Import</button><button class="btn btn-pri btn-sm" onclick="oform()">+ New</button></div></div>
+    <div class="page-header"><h2>菜谱</h2><div style="display:flex;gap:6px"><button class="btn btn-outline btn-sm" onclick="olink()">链接导入</button><button class="btn btn-pri btn-sm" onclick="oform()">+ 新建</button></div></div>
     <div class="search-wrap"><span class="search-icon">S</span><input class="input" placeholder="Search..." id="rec-s" oninput="rrec()"></div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px" id="rec-cats"></div>
     <div id="rec-list"></div>
   </div>
   <div class="page" id="pg-shop">
-    <div class="page-header"><h2>Shopping</h2><button class="btn btn-pri btn-sm" onclick="imshop()">Import</button></div>
+    <div class="page-header"><h2>购物清单</h2><button class="btn btn-pri btn-sm" onclick="imshop()">导入</button></div>
     <div id="shop-list"></div><div id="shop-empty" style="text-align:center;padding:40px;color:var(--sub)">Empty</div>
   </div>
   <div class="page" id="pg-tools">
-    <div class="page-header"><h2>Kitchen Tools</h2></div>
+    <div class="page-header"><h2>厨房工具</h2></div>
     <div class="card"><h3 style="margin-bottom:12px">Timers</h3><div id="timer-cont"></div></div>
     <div class="card" style="margin-top:12px"><h3 style="margin-bottom:12px">Fridge</h3><div id="fridge-list"></div><button class="btn btn-outline btn-sm" style="margin-top:8px" onclick="ofridge()">+ Add</button></div>
   </div>
   <div class="page" id="pg-me">
-    <div class="page-header"><h2>Settings</h2></div>
+    <div class="page-header"><h2>设置</h2></div>
     <div id="set-cont"></div>
   </div>
   <div class="tab-bar">
-    <div class="tab-item act" data-tab="cal"><span class="icon">Cal</span>Calendar</div>
-    <div class="tab-item" data-tab="rec"><span class="icon">Rec</span>Recipes</div>
-    <div class="tab-item" data-tab="shop"><span class="icon">Shop</span>Shopping</div>
-    <div class="tab-item" data-tab="tools"><span class="icon">Tool</span>Tools</div>
-    <div class="tab-item" data-tab="me"><span class="icon">Me</span>Settings</div>
+    <div class="tab-item act" data-tab="cal"><span class="icon">Cal</span>日历</div>
+    <div class="tab-item" data-tab="rec"><span class="icon">Rec</span>菜谱</div>
+    <div class="tab-item" data-tab="shop"><span class="icon">Shop</span>购物</div>
+    <div class="tab-item" data-tab="tools"><span class="icon">Tool</span>工具</div>
+    <div class="tab-item" data-tab="me"><span class="icon">Me</span>设置</div>
   </div>
 </div>
 <div id="modal-cont"></div>

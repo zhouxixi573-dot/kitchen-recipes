@@ -1,0 +1,210 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>厨房菜谱 · 小窝</title>
+<style>
+:root {
+  --bg: #f8f6f2; --card: #fff; --text: #2c2c2c; --sub: #999; --pri: #5b8c5a;
+  --pri-lt: #e8f5e8; --warn: #e8883a; --err: #e05555; --border: #e8e4df;
+  --tab-bg: #fff; --shadow: 0 1px 3px rgba(0,0,0,.04);
+  --fs: 15px; --fs-sm: 13px; --fs-lg: 17px;
+}
+[data-theme="dark"] {
+  --bg: #1a1a1a; --card: #262626; --text: #e0e0e0; --sub: #888;
+  --pri: #6db36c; --pri-lt: #1e3320; --border: #333; --tab-bg: #222;
+  --shadow: 0 1px 3px rgba(0,0,0,.2);
+}
+[data-font="s"] { --fs:13px; --fs-sm:11px; --fs-lg:15px; }
+[data-font="l"] { --fs:17px; --fs-sm:15px; --fs-lg:19px; }
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  font-family: -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  background: var(--bg); color: var(--text); font-size: var(--fs);
+  line-height: 1.6; -webkit-tap-highlight-color: transparent;
+  user-select: none; -webkit-user-select: none;
+}
+.app { max-width: 480px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
+/* Pages */
+.page { flex: 1; overflow-y: auto; padding: 16px; display: none; }
+.page.active { display: block; }
+/* Header */
+.page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.page-header h2 { font-size: 1.3em; font-weight: 700; }
+/* Cards */
+.card { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 12px; box-shadow: var(--shadow); border: 1px solid var(--border); }
+.card-row { display: flex; align-items: center; gap: 12px; }
+/* Buttons */
+.btn { padding: 10px 20px; border-radius: 12px; border: none; font-size: var(--fs-sm); cursor: pointer; font-weight: 600; transition: all .15s; }
+.btn:active { transform: scale(.96); }
+.btn-pri { background: var(--pri); color: #fff; }
+.btn-outline { background: transparent; border: 1.5px solid var(--pri); color: var(--pri); }
+.btn-sm { padding: 6px 14px; font-size: var(--fs-sm); }
+.btn-icon { width: 38px; height: 38px; border-radius: 50%; border: none; background: var(--pri-lt); color: var(--pri); font-size: 1.2em; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+/* Inputs */
+.input,.select { width:100%; padding: 12px; border: 1px solid var(--border); border-radius: 10px; font-size: var(--fs); background: var(--card); color: var(--text); }
+.input:focus,.select:focus { outline: none; border-color: var(--pri); }
+textarea.input { resize: vertical; min-height: 80px; }
+label { font-size: var(--fs-sm); color: var(--sub); display: block; margin-bottom: 4px; font-weight: 600; }
+/* Tags */
+.tag { display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: var(--fs-sm); background: var(--pri-lt); color: var(--pri); margin: 2px 4px 2px 0; }
+.tag.act { background: var(--pri); color: #fff; }
+/* Bottom Tab Bar */
+.tab-bar { display: flex; background: var(--tab-bg); border-top: 1px solid var(--border); padding: 6px 0 env(safe-area-inset-bottom); }
+.tab-item { flex: 1; text-align: center; padding: 6px 0; cursor: pointer; color: var(--sub); font-size: 11px; transition: color .2s; }
+.tab-item .icon { font-size: 1.4em; display: block; }
+.tab-item.act { color: var(--pri); font-weight: 600; }
+/* Calendar */
+.cal-grid { display: grid; grid-template-columns: repeat(7,1fr); gap: 4px; text-align: center; }
+.cal-day-name { font-size: var(--fs-sm); color: var(--sub); padding: 4px 0; }
+.cal-day { padding: 6px 4px; border-radius: 10px; cursor: pointer; min-height: 40px; font-size: var(--fs-sm); position: relative; }
+.cal-day:hover { background: var(--pri-lt); }
+.cal-day.today { border: 2px solid var(--pri); font-weight: 700; }
+.cal-day.other { color: var(--sub); opacity: .4; }
+.cal-day .dots { display: flex; gap: 2px; justify-content: center; margin-top: 2px; }
+.cal-day .dot { width: 5px; height: 5px; border-radius: 50%; }
+.cal-day .dot.bf { background: #f0c040; }
+.cal-day .dot.lu { background: #e8883a; }
+.cal-day .dot.di { background: #5b8c5a; }
+/* Modal */
+.modal-mask { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.5); z-index: 200; align-items: flex-end; justify-content: center; }
+.modal-mask.show { display: flex; }
+.modal { background: var(--card); border-radius: 18px 18px 0 0; width: 100%; max-width: 480px; max-height: 85vh; overflow-y: auto; padding: 20px 16px 30px; }
+.modal h3 { margin-bottom: 14px; font-size: 1.15em; }
+.modal-close { float: right; font-size: 1.4em; cursor: pointer; padding: 4px 8px; color: var(--sub); }
+/* Recipe card */
+.recipe-card { cursor: pointer; }
+.recipe-card .name { font-size: 1.05em; font-weight: 700; }
+.recipe-card .meta { font-size: var(--fs-sm); color: var(--sub); margin-top: 4px; }
+.recipe-card .meta span { margin-right: 12px; }
+/* Ingredient list */
+.ing-row { display: flex; gap: 8px; margin-bottom: 6px; align-items: center; }
+.ing-row input { flex: 1; }
+.ing-row .btn-sm { flex-shrink: 0; }
+/* Shopping item */
+.shop-item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.shop-item.checked .shop-name { text-decoration: line-through; color: var(--sub); }
+.shop-name { flex: 1; }
+/* Timer */
+.timer-display { font-size: 3em; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; padding: 20px 0; }
+/* Fridge */
+.fridge-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.fridge-item .exp-warn { color: var(--err); font-size: var(--fs-sm); }
+/* Theme */
+.theme-option { display: flex; gap: 8px; }
+.theme-dot { width: 36px; height: 36px; border-radius: 50%; cursor: pointer; border: 2px solid transparent; }
+.theme-dot.sel { border-color: var(--pri); }
+/* Search */
+.search-wrap { position: relative; margin-bottom: 12px; }
+.search-wrap input { padding-left: 36px; }
+.search-wrap .search-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--sub); }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <!-- Page: Calendar -->
+  <div class="page active" id="page-cal">
+    <div class="page-header">
+      <button class="btn btn-outline btn-sm" onclick="calPrevMonth()">◀</button>
+      <h2 id="cal-month-label">2026年7月</h2>
+      <button class="btn btn-outline btn-sm" onclick="calNextMonth()">▶</button>
+    </div>
+    <div class="cal-grid" id="cal-grid"></div>
+  </div>
+
+  <!-- Page: Recipes -->
+  <div class="page" id="page-rec">
+    <div class="page-header"><h2>📖 菜谱</h2><button class="btn btn-pri btn-sm" onclick="openRecipeForm()">+ 添加</button></div>
+    <div class="search-wrap"><span class="search-icon">🔍</span><input class="input" placeholder="搜索菜谱..." id="rec-search" oninput="renderRecipeList()"></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px" id="rec-cats"></div>
+    <div id="rec-list"></div>
+  </div>
+
+  <!-- Page: Shopping -->
+  <div class="page" id="page-shop">
+    <div class="page-header"><h2>🛒 购物清单</h2><button class="btn btn-pri btn-sm" onclick="importShoppingFromMeals()">📥 从排班导入</button></div>
+    <div id="shop-list"></div>
+    <div id="shop-empty" style="text-align:center;padding:40px;color:var(--sub)">购物清单为空<br>点击上方按钮从排班导入</div>
+  </div>
+
+  <!-- Page: Tools -->
+  <div class="page" id="page-tools">
+    <div class="page-header"><h2>🍳 厨房工具</h2></div>
+    <!-- Timer -->
+    <div class="card">
+      <h3 style="margin-bottom:12px">⏱ 定时器</h3>
+      <div class="timer-display" id="timer-display">00:00</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <button class="btn btn-outline btn-sm" onclick="setTimer(1)">1分</button>
+        <button class="btn btn-outline btn-sm" onclick="setTimer(3)">3分</button>
+        <button class="btn btn-outline btn-sm" onclick="setTimer(5)">5分</button>
+        <button class="btn btn-outline btn-sm" onclick="setTimer(7)">7分</button>
+        <button class="btn btn-outline btn-sm" onclick="setTimer(10)">10分</button>
+        <button class="btn btn-outline btn-sm" onclick="setTimer(15)">15分</button>
+        <button class="btn btn-outline btn-sm" onclick="setTimer(30)">30分</button>
+        <button class="btn btn-outline btn-sm" onclick="setTimer(40)">40分</button>
+      </div>
+      <div style="display:flex;gap:8px">
+        <input class="input" type="number" id="timer-minutes" placeholder="自定义分钟" style="flex:1">
+        <button class="btn btn-pri" onclick="startCustomTimer()">开始</button>
+      </div>
+      <button class="btn btn-outline" style="width:100%;margin-top:8px" onclick="stopTimer()">⏹ 停止</button>
+    </div>
+    <!-- Fridge -->
+    <div class="card" style="margin-top:12px">
+      <h3 style="margin-bottom:12px">❄️ 冰箱库存</h3>
+      <div id="fridge-list"></div>
+      <button class="btn btn-outline btn-sm" style="margin-top:8px" onclick="openFridgeForm()">+ 添加食材</button>
+    </div>
+  </div>
+
+  <!-- Page: Profile -->
+  <div class="page" id="page-me">
+    <div class="page-header"><h2>👤 我的</h2></div>
+    <div class="card" style="margin-bottom:16px">
+      <h3 style="margin-bottom:12px">🎨 主题</h3>
+      <div class="theme-option">
+        <div class="theme-dot sel" style="background:#f8f6f2" onclick="setTheme('light',this)"></div>
+        <div class="theme-dot" style="background:#1a1a1a" onclick="setTheme('dark',this)"></div>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <h3 style="margin-bottom:12px">🔤 字体大小</h3>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-outline btn-sm" id="font-s" onclick="setFont('s')">小</button>
+        <button class="btn btn-outline btn-sm" id="font-m" onclick="setFont('m')">中</button>
+        <button class="btn btn-outline btn-sm" id="font-l" onclick="setFont('l')">大</button>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <h3 style="margin-bottom:12px">💾 数据管理</h3>
+      <button class="btn btn-outline" style="width:100%;margin-bottom:8px" onclick="exportData()">📤 导出全部数据 (JSON)</button>
+      <button class="btn btn-outline" style="width:100%" onclick="document.getElementById('import-file').click()">📥 导入数据</button>
+      <input type="file" id="import-file" accept=".json" style="display:none" onchange="importData(this)">
+    </div>
+    <div style="text-align:center;padding:20px;color:var(--sub);font-size:var(--fs-sm)">
+      厨房菜谱 v1.0 · 数据存储于浏览器<br>建议定期导出备份
+    </div>
+  </div>
+
+  <!-- Bottom Tab Bar -->
+  <div class="tab-bar">
+    <div class="tab-item act" data-tab="cal"><span class="icon">📅</span>日历</div>
+    <div class="tab-item" data-tab="rec"><span class="icon">📖</span>菜谱</div>
+    <div class="tab-item" data-tab="shop"><span class="icon">🛒</span>购物</div>
+    <div class="tab-item" data-tab="tools"><span class="icon">🍳</span>工具</div>
+    <div class="tab-item" data-tab="me"><span class="icon">👤</span>我的</div>
+  </div>
+</div>
+
+<!-- Modals will be injected by JS -->
+<div id="modal-container"></div>
+<audio id="timer-alarm" preload="auto">
+  <source src="data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACAf39/f4B/f3+Af39/gH9/f4B/f3+Af39/gH9/f4B/f3+Af39/gH9/f4B/f3+Af39/gH9/f4B/f38=" type="audio/wav">
+</audio>
+
+<script src="app.js"></script>
+</body>
+</html>
+
